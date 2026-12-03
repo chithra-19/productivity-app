@@ -1,11 +1,18 @@
 package com.climbup.service.task;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
-import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDateTime;
 import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -18,28 +25,26 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import com.climbup.dto.request.TaskRequestDTO;
 import com.climbup.dto.request.TaskUpdateDTO;
 import com.climbup.dto.response.TaskResponseDTO;
+import com.climbup.model.ActivityType;
 import com.climbup.model.Task;
 import com.climbup.model.User;
-import com.climbup.model.ActivityType;
 import com.climbup.repository.TaskRepository;
-
+import com.climbup.repository.UserRepository;
 import com.climbup.service.productivity.AchievementService;
+import com.climbup.service.productivity.ProductivityService;
 import com.climbup.service.productivity.StreakTrackerService;
+import com.climbup.service.productivity.XPService;
 
 @ExtendWith(MockitoExtension.class)
 class TaskServiceTest {
 
-    @Mock
-    private TaskRepository taskRepository;
-
-    @Mock
-    private ActivityService activityService;
-
-    @Mock
-    private StreakTrackerService streakTrackerService;
-
-    @Mock
-    private AchievementService achievementService;
+    @Mock private TaskRepository taskRepository;
+    @Mock private UserRepository userRepository;
+    @Mock private ActivityService activityService;
+    @Mock private XPService xpService;
+    @Mock private StreakTrackerService streakTrackerService;
+    @Mock private AchievementService achievementService;
+    @Mock private ProductivityService productivityService;
 
     @InjectMocks
     private TaskCommandService taskCommandService;
@@ -49,15 +54,17 @@ class TaskServiceTest {
 
     @BeforeEach
     void setUp() {
-    	user = new User("test@example.com", "password");
+        user = mock(User.class);
+
         task = new Task();
         task.setId(1L);
         task.setTitle("Test Task");
         task.setUser(user);
         task.setCompleted(false);
+        task.setPriority(Task.Priority.MEDIUM);
     }
 
-    /* ---------------- CREATE TASK ---------------- */
+    /* ---------------- CREATE ---------------- */
 
     @Test
     void createTask_shouldSaveTaskAndLogActivity() {
@@ -71,7 +78,7 @@ class TaskServiceTest {
 
         assertEquals("New Task", response.getTitle());
         assertFalse(response.isCompleted());
-
+        verify(activityService).log("Created task: New Task", ActivityType.TASK_CREATED, user);
     }
 
     @Test
@@ -85,72 +92,104 @@ class TaskServiceTest {
         verifyNoInteractions(taskRepository, activityService);
     }
 
-    /* ---------------- UPDATE TASK (COMPLETION INCLUDED) ---------------- */
+    /* ---------------- UPDATE ---------------- */
 
     @Test
-    void updateTask_markCompleted_shouldUpdateStreakAndAchievements() {
+    void updateTask_changeTitle_shouldSaveWithoutTouchingXp() {
         TaskUpdateDTO dto = new TaskUpdateDTO();
-        dto.setCompleted(true);
+        dto.setTitle("Updated Title");
 
-        when(taskRepository.findByIdAndUser(1L, user))
-                .thenReturn(Optional.of(task));
-
+        when(taskRepository.findByIdAndUser(1L, user)).thenReturn(Optional.of(task));
         when(taskRepository.save(any(Task.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
         TaskResponseDTO response = taskCommandService.updateTask(1L, dto, user);
 
-        assertTrue(response.isCompleted());
-        assertNotNull(response.getCompletedDateTime());
-
-        
-        verify(achievementService).evaluate(user);
-     
+        assertEquals("Updated Title", response.getTitle());
+        verifyNoInteractions(xpService, streakTrackerService);
     }
 
     @Test
-    void updateTask_alreadyCompleted_shouldNotUpdateStreakAgain() {
+    void updateTask_reopenCompletedTask_shouldRemoveXpAndRefreshStreak() {
         task.setCompleted(true);
-        task.setCompletedDateTime(
-        	    Instant.now().minus(Duration.ofDays(1))
-        	);
+        task.setCompletedDateTime(Instant.now());
+        task.setPriority(Task.Priority.HIGH);
 
         TaskUpdateDTO dto = new TaskUpdateDTO();
-        dto.setCompleted(true);
+        dto.setCompleted(false);
 
-        when(taskRepository.findByIdAndUser(1L, user))
-                .thenReturn(Optional.of(task));
+        when(taskRepository.findByIdAndUser(1L, user)).thenReturn(Optional.of(task));
+        when(taskRepository.save(any(Task.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
 
         TaskResponseDTO response = taskCommandService.updateTask(1L, dto, user);
 
-        assertTrue(response.isCompleted());
-        assertEquals(task.getCompletedDateTime(), response.getCompletedDateTime());
-
-        
-        verify(achievementService).evaluate(user);
+        assertFalse(response.isCompleted());
+        verify(xpService).removeXp(user, 5);          // HIGH = 5 points
+        verify(streakTrackerService).refreshUserStreak(user);
     }
 
     @Test
     void updateTask_taskNotFound_shouldThrowException() {
         TaskUpdateDTO dto = new TaskUpdateDTO();
-        dto.setCompleted(true);
+        dto.setTitle("Whatever");
 
-        when(taskRepository.findByIdAndUser(1L, user))
-                .thenReturn(Optional.empty());
+        when(taskRepository.findByIdAndUser(1L, user)).thenReturn(Optional.empty());
 
-        assertThrows(RuntimeException.class,
+        assertThrows(IllegalArgumentException.class,
                 () -> taskCommandService.updateTask(1L, dto, user));
+        verify(taskRepository, never()).save(any(Task.class));
     }
 
-    /* ---------------- DELETE TASK ---------------- */
+    /* ---------------- DELETE ---------------- */
 
     @Test
-    void deleteTask_shouldDeleteAndLogActivity() {
-        when(taskRepository.findByIdAndUser(1L, user))
-                .thenReturn(Optional.of(task));
+    void deleteTask_shouldDeleteTask() {
+        when(taskRepository.findByIdAndUser(1L, user)).thenReturn(Optional.of(task));
 
         taskCommandService.deleteTask(1L, user);
 
         verify(taskRepository).delete(task);
-        }
+    }
+
+    /* ---------------- MARK DONE ---------------- */
+
+    @Test
+    void markDone_shouldCompleteTaskAndTriggerGamification() {
+        when(taskRepository.findByIdAndUser(1L, user)).thenReturn(Optional.of(task));
+        when(taskRepository.save(any(Task.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        when(productivityService.calculate(user)).thenReturn(50);
+
+        TaskResponseDTO response = taskCommandService.markDone(1L, user);
+
+        assertTrue(response.isCompleted());
+        assertNotNull(response.getCompletedDateTime());
+
+        verify(activityService).logTaskCompleted(task, user);
+        verify(xpService).handleTaskCompletion(user, 3);   // MEDIUM = 3 points
+        verify(streakTrackerService).refreshUserStreak(user);
+        verify(achievementService).evaluate(user);
+        verify(user).setProductivityScore(50);
+        verify(userRepository).save(user);
+    }
+
+    @Test
+    void markDone_alreadyCompleted_shouldThrowAndNotAwardXp() {
+        task.setCompleted(true);
+        when(taskRepository.findByIdAndUser(1L, user)).thenReturn(Optional.of(task));
+
+        assertThrows(IllegalStateException.class,
+                () -> taskCommandService.markDone(1L, user));
+
+        verifyNoInteractions(xpService, achievementService);
+    }
+
+    @Test
+    void markDone_taskNotFound_shouldThrowException() {
+        when(taskRepository.findByIdAndUser(1L, user)).thenReturn(Optional.empty());
+
+        assertThrows(RuntimeException.class,
+                () -> taskCommandService.markDone(1L, user));
+    }
 }

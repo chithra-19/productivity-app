@@ -1,31 +1,24 @@
 package com.climbup.controller.productivity;
 
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import static org.mockito.Mockito.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
-
-import com.climbup.controller.productivity.StreakTrackerController;
-import com.climbup.dto.request.StreakTrackerRequestDTO;
 import com.climbup.model.StreakTracker;
 import com.climbup.model.User;
 import com.climbup.service.productivity.StreakTrackerService;
 import com.climbup.service.user.UserService;
-import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
-
-import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.time.LocalDate;
-import java.util.List;
-
 
 public class StreakTrackerControllerTest {
 
@@ -40,8 +33,6 @@ public class StreakTrackerControllerTest {
     @InjectMocks
     private StreakTrackerController streakTrackerController;
 
-    private ObjectMapper objectMapper = new ObjectMapper();
-
     private User testUser;
     private StreakTracker testStreak;
 
@@ -52,7 +43,6 @@ public class StreakTrackerControllerTest {
 
         testUser = new User();
         testUser.setId(1L);
-        
 
         testStreak = new StreakTracker();
         testStreak.setId(1L);
@@ -61,47 +51,48 @@ public class StreakTrackerControllerTest {
         testStreak.setCurrentStreak(5);
         testStreak.setLongestStreak(10);
         testStreak.setLastActiveDate(LocalDate.now());
+
+        when(userService.getCurrentUser()).thenReturn(testUser);
     }
 
     @Test
-    void updateStreak_ShouldReturnUpdatedStreak() throws Exception {
-        StreakTrackerRequestDTO requestDTO = new StreakTrackerRequestDTO();
-        requestDTO.setCategory("Task");
+    void getStreakSummary_ShouldReturnCurrentAndBest() throws Exception {
+        when(streakTrackerService.getCurrentStreak(testUser)).thenReturn(5);
+        when(streakTrackerService.getBestStreak(testUser)).thenReturn(10);
 
-        // return User directly, not Optional
-        when(userService.getCurrentUser()).thenReturn(testUser);
-        
-
-        mockMvc.perform(post("/api/streaks/update")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(requestDTO)))
+        mockMvc.perform(get("/api/streaks"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.currentStreak").value(5))
-                .andExpect(jsonPath("$.longestStreak").value(10));
+                .andExpect(jsonPath("$.bestStreak").value(10));
     }
 
     @Test
-    void getStreak_ShouldReturnStreak() throws Exception {
-        when(userService.getCurrentUser()).thenReturn(testUser);
+    void getStreakByCategory_ShouldReturnStreak() throws Exception {
         when(streakTrackerService.getStreakByUserAndCategory(testUser.getId(), "Task"))
                 .thenReturn(testStreak);
 
         mockMvc.perform(get("/api/streaks/Task"))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.category").value("Task"))
                 .andExpect(jsonPath("$.currentStreak").value(5))
                 .andExpect(jsonPath("$.longestStreak").value(10));
     }
 
     @Test
-    void getAllStreaks_ShouldReturnList() throws Exception {
-        when(userService.getCurrentUser()).thenReturn(testUser);
-        when(streakTrackerService.getAllStreaksForUser(testUser.getId()))
-                .thenReturn(List.of(testStreak));
+    void getBadges_ShouldReturnTwoBadgesForBestStreak120() throws Exception {
+        when(streakTrackerService.getBestStreak(testUser)).thenReturn(120);
 
-        mockMvc.perform(get("/api/streaks"))
+        mockMvc.perform(get("/api/streaks/badges"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].category").value("Task"))
-                .andExpect(jsonPath("$[0].currentStreak").value(5));
+                .andExpect(jsonPath("$.length()").value(2));
     }
 
+    @Test
+    void getBadges_ShouldReturnNoBadgesBelow50() throws Exception {
+        when(streakTrackerService.getBestStreak(testUser)).thenReturn(10);
+
+        mockMvc.perform(get("/api/streaks/badges"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+    }
 }

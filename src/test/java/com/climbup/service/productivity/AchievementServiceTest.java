@@ -1,76 +1,61 @@
 package com.climbup.service.productivity;
 
-import com.climbup.model.User;
-import com.climbup.model.UserAchievement;
-import com.climbup.repository.UserAchievementRepository;
-import com.climbup.repository.UserRepository;
-import org.junit.jupiter.api.BeforeEach;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-import java.util.List;
-
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import com.climbup.model.User;
+import com.climbup.model.UserAchievement;
+import com.climbup.repository.UserAchievementRepository;
 
 @ExtendWith(MockitoExtension.class)
 class AchievementServiceTest {
 
     @Mock
-    private UserAchievementRepository achievementRepository;
-
-    @Mock
     private UserAchievementRepository userAchievementRepository;
-
-    @Mock
-    private UserRepository userRepository;
 
     @InjectMocks
     private AchievementService achievementService;
 
-    private User testUser;
+    @Test
+    void hasNew_shouldReturnTrue_whenNewlyUnlockedExists() {
+        User user = mock(User.class);
+        when(userAchievementRepository.existsByUserAndNewlyUnlockedTrue(user)).thenReturn(true);
 
-    @BeforeEach
-    void setUp() {
-        testUser = new User("test@example.com", "password");
+        assertTrue(achievementService.hasNew(user));
     }
 
     @Test
-    void hasNewAchievements_shouldReturnTrue_whenNewExists() {
+    void hasNew_shouldReturnFalse_whenNothingNew() {
+        User user = mock(User.class);
+        when(userAchievementRepository.existsByUserAndNewlyUnlockedTrue(user)).thenReturn(false);
 
-        when(userAchievementRepository.findByUserAndNewlyUnlockedTrue(testUser))
-                .thenReturn(List.of(new UserAchievement()));
-
-        boolean result = achievementService.hasNew(testUser);
-
-        assertTrue(result);
+        assertFalse(achievementService.hasNew(user));
     }
 
     @Test
-    void hasNewAchievements_shouldReturnFalse_whenNoneExists() {
+    void markSeen_shouldMarkEachAchievementAndSave() {
+        User user = mock(User.class);
+        UserAchievement a1 = mock(UserAchievement.class);
+        UserAchievement a2 = mock(UserAchievement.class);
+        List<UserAchievement> list = List.of(a1, a2);
 
-        when(userAchievementRepository.findByUserAndNewlyUnlockedTrue(testUser))
-                .thenReturn(List.of());
+        when(userAchievementRepository.findByUserAndNewlyUnlockedTrue(user)).thenReturn(list);
 
-        boolean result = achievementService.hasNew(testUser);
+        achievementService.markSeen(user);
 
-        assertFalse(result);
-    }
-
-    @Test
-    void markSeen_shouldCallRepository() {
-
-        UserAchievement ua = new UserAchievement();
-
-        when(userAchievementRepository.findByUserAndNewlyUnlockedTrue(testUser))
-                .thenReturn(List.of(ua));
-
-        achievementService.markSeen(testUser);
-
-        verify(userAchievementRepository, times(1))
-                .findByUserAndNewlyUnlockedTrue(testUser);
+        verify(a1).markSeen();
+        verify(a2).markSeen();
+        verify(userAchievementRepository).saveAll(list);
     }
 }

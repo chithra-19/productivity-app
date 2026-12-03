@@ -43,6 +43,6 @@ class JpaSanityTest {
         // Assert
         assertThat(savedUser).isNotNull();
         assertThat(savedUser.getId()).isNotNull();
-        assertThat(savedUser.getUsername()).isEqualTo("testuser");
+        assertThat(savedUser.getUsername()).isEqualTo("test@example.com");
     }
 }
